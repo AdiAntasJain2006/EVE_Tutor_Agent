@@ -2,35 +2,49 @@ import { groq } from "@ai-sdk/groq";
 import { gateway } from "ai";
 import type { EveLanguageModel } from "eve/models";
 
-type ModelV4 = Exclude<EveLanguageModel, string>;
+type ModelInstance = Exclude<EveLanguageModel, string>;
 
-function buildFallbackChain(): ModelV4[] {
-  const chain: ModelV4[] = [];
+function buildFallbackChain(): ModelInstance[] {
+  const chain: ModelInstance[] = [];
 
   if (process.env.GROQ_API_KEY) {
     chain.push(
-      groq("openai/gpt-oss-120b") as ModelV4,
-      groq("qwen/qwen3.8-27b") as ModelV4,
-      groq("openai/gpt-oss-20b") as ModelV4,
+      groq("openai/gpt-oss-120b") as ModelInstance,
+      groq("qwen/qwen3.8-27b") as ModelInstance,
+      groq("openai/gpt-oss-20b") as ModelInstance,
     );
   }
 
   if (process.env.AI_GATEWAY_API_KEY) {
-    chain.push(gateway("openai/gpt-6-luna-fast") as ModelV4);
+    chain.push(gateway("openai/gpt-6-luna-fast") as ModelInstance);
   }
 
+  // Fallback to Groq primary so startup surfaces a clear missing-key error if nothing is set.
   if (chain.length === 0) {
-    // Default to Groq primary so startup surfaces a clear missing-key error.
-    chain.push(groq("openai/gpt-oss-120b") as ModelV4);
+    chain.push(groq("openai/gpt-oss-120b") as ModelInstance);
   }
 
   return chain;
 }
 
+async function tryModels<T>(
+  chain: ModelInstance[],
+  run: (model: ModelInstance) => PromiseLike<T>,
+): Promise<T> {
+  let lastError: unknown;
+  for (const model of chain) {
+    try {
+      return await run(model);
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError;
+}
+
 /**
- * Creates a resilient LanguageModel that automatically fails over across
- * configured models/providers (Groq primary -> Groq backups -> Vercel AI Gateway)
- * if the active provider or model is down or rate-limited.
+ * Returns a model that tries Groq primary -> Groq backups -> Vercel AI Gateway
+ * in order, shifting automatically if a model or provider is unavailable.
  */
 export function createResilientModel(): EveLanguageModel {
   const chain = buildFallbackChain();
@@ -38,30 +52,7 @@ export function createResilientModel(): EveLanguageModel {
 
   return {
     ...primary,
-    specificationVersion: primary.specificationVersion,
-    provider: primary.provider,
-    modelId: primary.modelId,
-    async doGenerate(options) {
-      let lastError: unknown;
-      for (const candidate of chain) {
-        try {
-          return await candidate.doGenerate(options);
-        } catch (err) {
-          lastError = err;
-        }
-      }
-      throw lastError;
-    },
-    async doStream(options) {
-      let lastError: unknown;
-      for (const candidate of chain) {
-        try {
-          return await candidate.doStream(options);
-        } catch (err) {
-          lastError = err;
-        }
-      }
-      throw lastError;
-    },
+    doGenerate: (options) => tryModels(chain, (m) => m.doGenerate(options)),
+    doStream: (options) => tryModels(chain, (m) => m.doStream(options)),
   };
 }

@@ -1,5 +1,4 @@
 import { defineTool } from "eve/tools";
-import { once } from "eve/tools/approval";
 import { z } from "zod";
 
 type DictEntry = {
@@ -17,7 +16,6 @@ export default defineTool({
   inputSchema: z.object({
     word: z.string().min(1).max(60),
   }),
-  approval: once(),
   async execute({ word }) {
     try {
       const cleaned = word.trim();
@@ -25,9 +23,8 @@ export default defineTool({
         return { error: "Please provide a valid English word or short phrase." };
       }
 
-      const res = await fetch(
-        `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(cleaned)}`,
-      );
+      const url = `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(cleaned)}`;
+      const res = await fetch(url);
       if (res.status === 404) return { error: `No entry found for "${cleaned}"` };
       if (!res.ok) return { error: `Dictionary service error (${res.status})` };
 
