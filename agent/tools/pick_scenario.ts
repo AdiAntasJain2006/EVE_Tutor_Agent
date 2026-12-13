@@ -1,5 +1,6 @@
 import { defineTool } from "eve/tools";
 import { z } from "zod";
+import { practiceState } from "../lib/practice-state.js";
 
 const SCENARIOS = {
   job_interview: {
@@ -92,6 +93,19 @@ export default defineTool({
       const safeContext = customContext
         ? customContext.replace(/[\r\n]+/g, " ").trim().slice(0, 500)
         : null;
+
+      practiceState.update(() => ({
+        phase: "practice",
+        scenario: {
+          category,
+          title: scenario.title,
+          level,
+          language,
+          learnerGoal: scenario.learnerGoal,
+          customContext: safeContext,
+        },
+        turns: [],
+      }));
 
       return {
         category,

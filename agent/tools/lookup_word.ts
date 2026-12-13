@@ -12,12 +12,23 @@ const VALID_WORD = /^[a-zA-Z][a-zA-Z\s'-]{0,58}[a-zA-Z]?$/;
 
 export default defineTool({
   description:
-    "Look up an English word or short phrase and return its definition and an example. Use only when the learner asks what something means.",
+    "Look up an English word or short phrase and return its definition and an example. Use ONLY when the learner explicitly asks what a word or phrase means (for example, 'What does X mean?'). Do NOT call this during normal role-play turns. English only—if the learner asks about a non-English word, pass its language so the tool reports the limitation clearly.",
   inputSchema: z.object({
     word: z.string().min(1).max(60),
+    language: z.string().min(1).max(40).default("English"),
   }),
-  async execute({ word }) {
+  async execute({ word, language }) {
     try {
+      const normalizedLang = language.trim().toLowerCase();
+      if (normalizedLang !== "english" && normalizedLang !== "en") {
+        return {
+          unsupportedLanguage: true,
+          language,
+          error:
+            "Dictionary lookup currently supports English only. Ask your practice partner for a quick explanation or use a bilingual dictionary.",
+        };
+      }
+
       const cleaned = word.trim();
       if (!VALID_WORD.test(cleaned)) {
         return { error: "Please provide a valid English word or short phrase." };

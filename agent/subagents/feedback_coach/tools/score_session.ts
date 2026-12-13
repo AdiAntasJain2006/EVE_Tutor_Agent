@@ -37,14 +37,42 @@ export default defineTool({
       const dims = Object.keys(WEIGHTS) as Dimension[];
       const weighted = dims.reduce((sum, d) => sum + scores[d] * WEIGHTS[d], 0);
       const overallPercent = Math.round((weighted / 5) * 100);
-      const weakest = [...dims]
-        .sort((a, b) => scores[a] - scores[b])
+
+      // Sort by lowest score first; break ties by highest impact weight.
+      const byPriority = [...dims].sort(
+        (a, b) => scores[a] - scores[b] || WEIGHTS[b] - WEIGHTS[a],
+      );
+
+      const weakestDimensions = byPriority
+        .filter((d) => scores[d] <= 3)
         .slice(0, 2);
+
+      const polishDimensions =
+        weakestDimensions.length === 0
+          ? byPriority.filter((d) => scores[d] === 4).slice(0, 2)
+          : [];
+
+      const drillMode =
+        weakestDimensions.length > 0
+          ? ("remediate" as const)
+          : polishDimensions.length > 0
+            ? ("polish" as const)
+            : ("stretch" as const);
+
+      const drillFocus: Dimension[] =
+        drillMode === "remediate"
+          ? weakestDimensions
+          : drillMode === "polish"
+            ? polishDimensions
+            : ["goalAchievement", "engagement"];
 
       return {
         overallPercent,
         band: band(overallPercent),
-        weakestDimensions: weakest,
+        weakestDimensions,
+        polishDimensions,
+        drillMode,
+        drillFocus,
         scores,
       };
     } catch (e) {

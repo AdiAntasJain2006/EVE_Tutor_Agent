@@ -93,6 +93,7 @@ Unexpected errors are returned as `{ error: string }`.
 | Parameter | Type / Constraints |
 |---|---|
 | `word` | String (1–60 characters). |
+| `language` | Optional string (1–40 characters), defaults to `English`. Non-English requests return `unsupportedLanguage: true`. |
 
 **Execution:**
 
@@ -118,7 +119,11 @@ https://api.dictionaryapi.dev/api/v2/entries/en/<word>
 
 Returns `{ error: string }` for HTTP errors, missing definitions, 404 responses, or network failures.
 
----
+### 2.3 `get_practice_transcript`
+
+**File:** `agent/tools/get_practice_transcript.ts`
+
+**Purpose:** Reads `practiceState` (`agent/lib/practice-state.ts`) and returns `{ phase, practiceTurnCount, minimumRequired, readyForFeedback, scenario, turns }` so feedback eligibility and the preserved transcript are deterministic.
 
 ## 3. Feedback Coach Subagent
 
@@ -128,7 +133,7 @@ Returns `{ error: string }` for HTTP errors, missing definitions, 404 responses,
 
 **File:** `agent/subagents/feedback_coach/agent.ts`
 
-**Purpose:** Evaluates completed practice sessions using the learner's conversation transcript and scenario context.
+**Purpose:** Evaluates completed practice sessions using the learner's conversation transcript and scenario context once `get_practice_transcript` reports `readyForFeedback: true` (`practiceTurnCount >= 3`).
 
 **Configuration:**
 
@@ -219,7 +224,10 @@ Where:
 |---|---|
 | `overallPercent` | Calculated percentage. |
 | `band` | Performance classification. |
-| `weakestDimensions` | Two lowest-scoring dimensions. |
+| `weakestDimensions` | Up to two dimensions scoring `<= 3` (ties broken by highest weight). Empty if all scores are `>= 4`. |
+| `polishDimensions` | Up to two dimensions scoring `4` when no dimension is `<= 3`. |
+| `drillMode` | `"remediate"`, `"polish"`, or `"stretch"` (when all scores are `5`). |
+| `drillFocus` | Target dimensions for the next drill. |
 | `scores` | Original evaluation scores. |
 
 Unexpected errors are returned as `{ error: string }`.

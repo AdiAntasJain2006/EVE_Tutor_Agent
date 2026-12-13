@@ -189,7 +189,7 @@ Feedback Mode is initiated when the learner requests:
 
 ### Feedback Eligibility Check
 
-Before delegating evaluation, the Root Agent checks the number of completed learner practice turns.
+Before delegating evaluation, `agent/hooks/track-practice.ts` records completed practice turns in `practiceState` (`agent/lib/practice-state.ts`), excluding setup, pause/resume, feedback, and `lookup_word` turns. The Root Agent calls `get_practice_transcript` to verify `readyForFeedback: true` (3+ practice turns) and retrieve the preserved transcript before calling `feedback_coach`.
 
 | Practice Turns | Expected Behavior |
 |---|---|
@@ -231,7 +231,7 @@ The tool returns:
 - Overall percentage.
 - Performance category.
 - Individual dimension scores.
-- Two weakest dimensions.
+- `weakestDimensions` (scores `<= 3`), `polishDimensions` (scores `=== 4`), `drillMode` (`remediate` / `polish` / `stretch`), and `drillFocus` (ties broken by highest weight).
 
 ### Final Feedback Generation
 

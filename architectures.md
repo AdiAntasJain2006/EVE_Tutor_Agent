@@ -55,7 +55,8 @@ flowchart TD
 | Component | Where it lives | What it does |
 |---|---|---|
 | Root Agent | `agent/agent.ts` | Runs the practice conversation and uses tools. |
-| Model Failover | `agent/lib/model.ts` | Fails over across Groq models and AI Gateway if a model or provider is unavailable. |
+| Practice State & Hook | `agent/lib/practice-state.ts`, `agent/hooks/track-practice.ts` | Tracks real practice turns deterministically (excluding setup, pause, and vocab-help turns) and preserves the transcript. |
+| Model Failover | `agent/lib/model.ts` | Fails over on retryable errors across Groq models and AI Gateway; fails fast on non-retryable client/auth errors. |
 | Instructions | `agent/instructions.md` | Tells the agent how to role-play, how to start a session, when to pass the session to the Feedback Coach, and enforces scope/anti-injection guardrails. |
 | Tools | `agent/tools/` | Picks a scenario and looks up word definitions. |
 | Conversation Skill | `agent/skills/conversation-practice/` | Sets the pace for each difficulty level and how to help the learner. |
@@ -105,6 +106,8 @@ groq("openai/gpt-oss-120b") // primary, then groq("qwen/qwen3.8-27b"), groq("ope
 ```
 
 Groq is connected through `@ai-sdk/groq`. The API key is provided in the `GROQ_API_KEY` environment variable.
+
+**Failover & streaming note:** `createResilientModel()` retries on `404`, `408`, `429`, `5xx`, and network errors, skips duplicate same-provider calls on `401`/`403`, and fails fast on `400`/`413`/`422`/`AbortError`. Failover applies to initial stream creation (`doStream`); once a stream has started emitting chunks, mid-stream fallback cannot safely occur without duplicating partial output.
 
 Both agents also declare this setting:
 

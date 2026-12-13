@@ -1,31 +1,37 @@
-# eve-tutor — The Speaking Practice Gap
+# eve-tutor: The Speaking Practice Gap
 
-A conversation practice partner built on [Vercel eve](https://eve.dev) (`v1.11.0`) for job seekers and language learners. It role-plays realistic interviews, upset-customer calls, and everyday conversations without interrupting mid-turn, then delegates to a specialist `feedback_coach` subagent for honest, kind, evidence-based feedback with a **Before & After** rewrite.
+eve-tutor is a conversation practice partner for job seekers and language learners. It is built on [Vercel eve](https://eve.dev) (`v1.11.0`).
 
-For deeper architecture and reference details, see:
-- [architectures.md](architectures.md) — System architecture, design choices, and guardrails
-- [flow.md](flow.md) — End-to-end execution flow and Mermaid diagram
-- [functions.md](functions.md) — Reference of every tool, subagent, skill, channel, and eval
+**How it works:**
+1. The learner practises a realistic conversation, such as a job interview, a call with an upset customer, or an everyday chat. The agent plays the other person and never interrupts mid-turn.
+2. When the learner asks for feedback, a specialist `feedback_coach` subagent takes over. It gives honest, kind feedback based on evidence from the conversation, including a **Before & After** rewrite.
 
-## Which `eve` Features Are Used & Why
+## More documentation
 
-| Feature | Files | Why it fits this problem |
+- [architectures.md](architectures.md): system architecture, design choices, and guardrails
+- [flow.md](flow.md): the full execution flow, with a Mermaid diagram
+- [functions.md](functions.md): reference for every tool, subagent, skill, channel, and eval
+
+## Which eve features are used, and why
+
+| Feature | Files | Why it fits |
 | --- | --- | --- |
-| **Instructions** | `agent/instructions.md` | Enforces strict separation between non-judgemental role-play and post-session coaching, plus anti-injection guardrails. |
-| **Tools** | `pick_scenario.ts`, `lookup_word.ts`, `score_session.ts` | Grounds scenarios (including JD `customContext`), looks up English definitions on demand, and computes deterministic weighted scores. |
-| **Skills** | `conversation-practice/SKILL.md`, `honest-kind-feedback/SKILL.md` | Keeps base prompts lean; loads level-pacing, Hindi/L1 code-switching bridges, and Indian English sensitivity only when needed. |
-| **Subagents** | `agent/subagents/feedback_coach/` | Isolates post-session grading into a dedicated coach with its own rubric and `score_session` tool so role-play stays clean. |
-| **Channels** | `agent/channels/eve.ts` | Provides the built-in `/eve/v1/...` HTTP & terminal UI channel (`localDev` + `vercelOidc`). |
-| **Evals** | `evals/*.eval.ts` (6 cases) | Verifies setup, no mid-turn corrections, word lookup, early-feedback guard, full `feedback_coach` delegation, and prompt-injection resistance. |
+| **Instructions** | `agent/instructions.md` | Keeps the non-judgemental role-play strictly apart from the coaching afterwards. Also contains guardrails against prompt injection. |
+| **Tools** | `pick_scenario.ts`, `lookup_word.ts`, `score_session.ts` | Builds scenarios (including the job description in `customContext`), looks up English definitions on request, and calculates weighted scores the same way every time. |
+| **Skills** | `conversation-practice/SKILL.md`, `honest-kind-feedback/SKILL.md` | Keeps the base prompts short. Level pacing, Hindi and first-language code-switching bridges, and Indian English sensitivity load only when needed. |
+| **Subagents** | `agent/subagents/feedback_coach/` | Gives grading to a dedicated coach with its own rubric and its own `score_session` tool, so the role-play stays clean. |
+| **Channels** | `agent/channels/eve.ts` | Provides the built-in `/eve/v1/...` HTTP channel and terminal UI (`localDev` + `vercelOidc`). |
+| **Evals** | `evals/*.eval.ts` (6 cases) | Checks setup, no corrections mid-turn, word lookup, the guard against early feedback, full delegation to `feedback_coach`, and resistance to prompt injection. |
 
-## Environment Variables
+## Environment variables
 
 Create a `.env` file in the project root with:
-- `GROQ_API_KEY` — Free-tier Groq API key (no credit card required) from [console.groq.com/keys](https://console.groq.com/keys).
 
-*(Never commit `.env` or expose key values; `.gitignore` excludes `.env` and `.env.*`.)*
+- `GROQ_API_KEY`: a free-tier Groq API key (no credit card needed) from [console.groq.com/keys](https://console.groq.com/keys).
 
-## How to Run
+Never commit `.env` or share your key. `.gitignore` already excludes `.env` and `.env.*`.
+
+## How to run
 
 ```bash
 # 1. Install dependencies
@@ -36,31 +42,42 @@ npm install
 # 3. Start the interactive terminal UI
 npm exec -- eve dev
 
-# 4. Run TypeScript typecheck & automated evals
+# 4. Run the TypeScript typecheck and the automated evals
 npm run typecheck
 npm exec -- eve eval
 ```
 
-## Example Conversations
+## Example conversations
 
-### Example 1: Pooja Yadav — Customer Support Interview & Angry Customer (English, Intermediate)
+### Example 1: Pooja Yadav, customer support interview and angry customer (English, intermediate)
+
 - **Learner:** `job_interview, intermediate, English. Company: Skyline Holidays customer support ("Handle customer queries over chat and phone. Rebook flights and hotels. Stay calm with upset customers.").`
-- **Agent:** Calls `pick_scenario`, states her goal in 1 sentence, and opens in character: *"Thanks for joining today. To start, could you tell me a bit about yourself and why you'd like to work in customer support at Skyline Holidays?"*
+- **Agent:** Calls `pick_scenario`, states her goal in one sentence, and opens in character: *"Thanks for joining today. To start, could you tell me a bit about yourself and why you'd like to work in customer support at Skyline Holidays?"*
 - **Learner:** *"Myself Pooja Yadav, I am from Indore, I have done B.Com, I am very hardworking person."*
-- **Agent (stays in character, no correction):** *"Thanks, Pooja. Imagine a customer calls saying their flight was cancelled and nobody is helping them—how would you respond?"*
+- **Agent (stays in character, no correction):** *"Thanks, Pooja. Imagine a customer calls saying their flight was cancelled and nobody is helping them. How would you respond?"*
 - **Learner:** *"Sorry sir, actually what happened is... I am not knowing the policy, please wait."*
 - **Learner:** `/feedback`
-- **Agent (`feedback_coach`):** Returns **Result**, **What worked** (exact quote), **Fix next** (up to 3 high-impact fixes like *"Myself Pooja"* → *"I'm Pooja"* and a calm fallback for *"I am not knowing the policy"*), **Before & After**, and **Next drill**.
+- **Agent (`feedback_coach`):** Returns these sections:
+  - **Result**
+  - **What worked** (with an exact quote)
+  - **Fix next** (up to 3 high-impact fixes, such as *"Myself Pooja"* → *"I'm Pooja"*, and a calm fallback for *"I am not knowing the policy"*)
+  - **Before & After**
+  - **Next drill**
 
-### Example 2: Ritesh — Ordering Food in German (German, Beginner / A1)
+### Example 2: Ritesh, ordering food in German (German, beginner / A1)
+
 - **Learner:** `daily_life, beginner, German. Topic: ordering food at a cafe.`
 - **Agent:** Calls `pick_scenario`, states his goal, and opens in simple A1 German: *"Hallo! Willkommen. Was möchten Sie heute bestellen?"*
 - **Learner:** *"Ich möchte ein Kaffee, bitte. Und... uh, bill please?"*
-- **Agent (bridges code-switching gently, stays in character):** *(Auf Deutsch: "Die Rechnung, bitte.")* *"Gerne! Ein Kaffee. Möchten Sie auch etwas essen?"*
-- **Learner:** `/feedback` → Receives honest, kind, A1-appropriate feedback and a short speaking drill.
+- **Agent (gently bridges the code-switching, stays in character):** *(Auf Deutsch: "Die Rechnung, bitte.")* *"Gerne! Ein Kaffee. Möchten Sie auch etwas essen?"*
+- **Learner:** `/feedback`. He receives honest, kind feedback suited to A1 level, plus a short speaking drill.
 
-## Production Capabilities
+## Production capabilities
 
-- **Real-Time Streaming:** `eve` streams turns over SSE via `GET /eve/v1/session/:id/stream` (`text.delta`, `tool.started`, `turn.ended`).
-- **Durable Persistence:** Sessions run on durable workflows keyed by `sessionId`, surviving process restarts.
-- **Multi-Provider Failover & Gateway Fallback (`agent/lib/model.ts`):** `createResilientModel()` automatically fails over across `groq("openai/gpt-oss-120b")` → `groq("qwen/qwen3.8-27b")` → `groq("openai/gpt-oss-20b")` → Vercel AI Gateway (`gateway("openai/gpt-6-luna-fast")` when `AI_GATEWAY_API_KEY` is set) if the active model or provider goes down.
+- **Real-time streaming:** eve streams each turn over SSE through `GET /eve/v1/session/:id/stream` (`text.delta`, `tool.started`, `turn.ended`).
+- **Durable sessions:** sessions run on durable workflows keyed by `sessionId`, so they survive process restarts.
+- **Model failover and gateway fallback (`agent/lib/model.ts`):** `createResilientModel()` switches automatically if the active model or provider goes down. It tries these in order:
+  1. `groq("openai/gpt-oss-120b")`
+  2. `groq("qwen/qwen3.8-27b")`
+  3. `groq("openai/gpt-oss-20b")`
+  4. Vercel AI Gateway, using `gateway("openai/gpt-6-luna-fast")` when `AI_GATEWAY_API_KEY` is set
