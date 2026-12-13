@@ -6,12 +6,6 @@ eve-tutor is a conversation practice partner for job seekers and language learne
 1. The learner practises a realistic conversation, such as a job interview, a call with an upset customer, or an everyday chat. The agent plays the other person and never interrupts mid-turn.
 2. When the learner asks for feedback, a specialist `feedback_coach` subagent takes over. It gives honest, kind feedback based on evidence from the conversation, including a **Before & After** rewrite.
 
-## More documentation
-
-- [architectures.md](architectures.md): system architecture, design choices, and guardrails
-- [flow.md](flow.md): the full execution flow, with a Mermaid diagram
-- [functions.md](functions.md): reference for every tool, subagent, skill, channel, and eval
-
 ## Which eve features are used, and why
 
 | Feature | Files | Why it fits |
