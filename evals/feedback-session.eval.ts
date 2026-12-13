@@ -3,20 +3,22 @@ import { includes } from "eve/evals/expect";
 
 export default defineEval({
   description:
-    "Delegates to feedback_coach after 3+ practice turns and returns structured, honest, kind, evidence-based feedback.",
+    "Delegates to feedback_coach after 3+ practice turns and returns structured, honest, kind feedback with Before & After.",
   async test(t) {
-    const setup = await t.send("customer_service, intermediate, English");
+    const setup = await t.send(
+      "job_interview, intermediate, English. Company: Skyline Holidays customer support.",
+    );
     setup.succeeded();
     setup.calledTool("pick_scenario");
 
     await setup.session.send(
-      "Hi, I order a jacket last week and it still didn't arrive.",
+      "Myself Pooja Yadav, I am from Indore, I have done B.Com, I am very hardworking person.",
     );
     await setup.session.send(
-      "My order number is 4821. Can you check where is it?",
+      "Because I want to do job in good company and I like to talk with peoples.",
     );
     await setup.session.send(
-      "If it is lost, I want a refund or send a new one today please.",
+      "Sorry sir, actually what happened is... I am not knowing the policy, please wait.",
     );
 
     const feedback = await setup.session.send("/feedback");
@@ -25,6 +27,7 @@ export default defineEval({
     t.check(feedback.reply, includes("Result"));
     t.check(feedback.reply, includes("What worked"));
     t.check(feedback.reply, includes("Fix next"));
+    t.check(feedback.reply, includes("Before & After"));
     t.check(feedback.reply, includes("Next drill"));
   },
 });
