@@ -1,4 +1,5 @@
 import { defineTool } from "eve/tools";
+import { once } from "eve/tools/approval";
 import { z } from "zod";
 
 type DictEntry = {
@@ -16,6 +17,7 @@ export default defineTool({
   inputSchema: z.object({
     word: z.string().min(1).max(60),
   }),
+  approval: once(),
   async execute({ word }) {
     try {
       const cleaned = word.trim();

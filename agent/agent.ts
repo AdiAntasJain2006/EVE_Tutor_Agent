@@ -1,8 +1,8 @@
-import { groq } from "@ai-sdk/groq";
 import { defineAgent } from "eve";
+import { createResilientModel } from "./lib/model.js";
 
-// Uses Groq free tier directly via GROQ_API_KEY in .env (no credit card required).
+// Resilient model chain: Groq primary -> Groq backups -> Vercel AI Gateway (if configured).
 export default defineAgent({
-  model: groq("openai/gpt-oss-120b"),
+  model: createResilientModel(),
   modelContextWindowTokens: 128_000,
 });

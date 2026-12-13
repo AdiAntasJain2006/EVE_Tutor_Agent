@@ -58,3 +58,12 @@ npm exec -- eve eval
 - **Learner:** *"Ich möchte ein Kaffee, bitte. Und... uh, bill please?"*
 - **Agent (bridges code-switching gently, stays in character):** *(Auf Deutsch: "Die Rechnung, bitte.")* *"Gerne! Ein Kaffee. Möchten Sie auch etwas essen?"*
 - **Learner:** `/feedback` → Receives honest, kind, A1-appropriate feedback and a short speaking drill.
+
+## Production Capabilities
+
+- **Real-Time Streaming:** `eve` streams turns over SSE via `GET /eve/v1/session/:id/stream` (`text.delta`, `tool.started`, `turn.paused`, `turn.ended`).
+- **Durable Persistence:** Sessions run on durable workflows keyed by `sessionId`, surviving process restarts and HITL pauses.
+- **Human-in-the-Loop (HITL):**
+  - `lookup_word` uses `approval: once()` from `eve/tools/approval` to confirm external dictionary egress once per session.
+  - `confirm_session_action` uses `approval: always()` to pause durably (`turn.paused`) for human confirmation before resetting/abandoning a session or handling a sensitive interruption.
+- **Multi-Provider Failover & Gateway Fallback (`agent/lib/model.ts`):** `createResilientModel()` automatically fails over across `groq("openai/gpt-oss-120b")` → `groq("qwen/qwen3.8-27b")` → `groq("openai/gpt-oss-20b")` → Vercel AI Gateway (`gateway("openai/gpt-6-luna-fast")` when `AI_GATEWAY_API_KEY` is set) if the active model or provider goes down.
