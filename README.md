@@ -142,7 +142,6 @@ eve-tutor/
 ├── package.json
 ├── tsconfig.json
 ├── .env
-├── .env.example
 ├── README.md
 ├── flow.md
 ├── functions.md
