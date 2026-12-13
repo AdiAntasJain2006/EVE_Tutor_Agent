@@ -1,114 +1,111 @@
-# Eve Tutor — Function & Component Reference
+# Eve Tutor — Functions & Components
 
-This document provides a technical overview of the agents, tools, channels, skills, and evaluation workflows implemented in Eve Tutor.
+This document describes the core agents, tools, skills, and evaluation components implemented in Eve Tutor. It covers their responsibilities, configurations, interfaces, and interactions within the system.
 
-It describes the responsibility of each component, its inputs and outputs, and how different components interact within the system.
+## 1. Root Agent & Communication
 
-## 1. System Overview
-
-Eve Tutor follows a modular agent architecture consisting of:
-
-| Component | Responsibility |
-|---|---|
-| Root Agent | Manages conversations and coordinates tool execution. |
-| Agent Channel | Exposes the agent through HTTP and terminal interfaces. |
-| Root Tools | Handle scenario selection and vocabulary lookup. |
-| Feedback Coach | Evaluates completed practice sessions. |
-| Skills | Provide specialized behavioral instructions to agents. |
-| Evaluations | Verify expected agent behavior through automated tests. |
-
-## 2. Root Agent & Communication Channel
-
-### 2.1 Root Agent
+### 1.1 Root Agent
 
 **File:** `agent/agent.ts`
 
-The Root Agent serves as the primary orchestrator of Eve Tutor. It manages learner interactions, coordinates available tools, and delegates session evaluation to the Feedback Coach.
-
-**Configuration:**
+The Root Agent handles learner interactions, manages practice sessions, invokes tools, and delegates post-session evaluation to the Feedback Coach.
 
 | Property | Configuration |
 |---|---|
 | Initialization | `defineAgent()` |
-| Model | `openai/gpt-oss-120b` |
+| Model | `createResilientModel()` (`openai/gpt-oss-120b` primary, with Groq & AI Gateway fallbacks) |
 | Provider | Groq (`@ai-sdk/groq`) |
 | Authentication | `GROQ_API_KEY` |
 | Context Window | 128,000 tokens |
 
 The context window is explicitly configured to support Eve's compaction functionality without depending on AI Gateway metadata.
 
-### 2.2 Eve Communication Channel
+### 1.2 Eve Communication Channel
 
 **File:** `agent/channels/eve.ts`
 
-**Initialization:** `eveChannel({ auth: [vercelOidc(), localDev()] })`
+**Initialization:**
+```ts
+eveChannel({
+  auth: [vercelOidc(), localDev()]
+})
+```
 
-Exposes Eve through its built-in `/eve/v1/...` HTTP and terminal UI interfaces.
+Exposes the Root Agent through Eve's built-in `/eve/v1/...` HTTP and terminal interfaces.
 
-**Authentication methods:**
+| Authentication | Purpose |
+|---|---|
+| `localDev()` | Supports local development and evaluation through `eve dev` and `eve eval`. |
+| `vercelOidc()` | Authenticates requests to a Vercel deployment. |
 
-- `localDev()`: Supports local development and evaluation through `eve dev` and `eve eval`.
-- `vercelOidc()`: Authenticates callers accessing a Vercel deployment.
+---
 
-## 3. Root Agent Tools
+## 2. Root Agent Tools
 
 **Directory:** `agent/tools/`
 
-### 3.1 `pick_scenario`
+### 2.1 `pick_scenario`
 
 **File:** `agent/tools/pick_scenario.ts`
 
-**Purpose:** Initializes a role-play session by selecting a conversation scenario, difficulty level, and language.
+**Purpose:** Configures a role-play session based on the selected scenario, difficulty, and language.
 
 **Input Schema (Zod):**
 
 | Parameter | Type / Constraints |
 |---|---|
-| `category` | `job_interview`, `small_talk`, `customer_service`, `negotiation`, `travel` |
+| `category` | `job_interview`, `angry_customer`, `daily_life`, `small_talk`, `customer_service`, `negotiation`, `travel` |
 | `level` | `beginner`, `intermediate`, `advanced` |
-| `language` | String, 1–40 characters; defaults to `English` |
+| `language` | String (1–40 characters), defaults to `English` |
+| `customContext` | Optional string (up to 500 characters) for job descriptions or specific topics |
 
-**Processing:**
+**Execution:**
 
-1. Validates the supplied parameters.
-2. Retrieves scenario details from `SCENARIOS[category]`.
+1. Validates the input parameters.
+2. Retrieves scenario information from `SCENARIOS[category]`.
 3. Retrieves difficulty-specific behavior from `LEVEL_BEHAVIOR[level]`.
 4. Constructs the session configuration.
 
 **Output:**
 
-- `category`, `level`, `language`
-- `title`: Scenario title.
-- `aiRole`: Role assigned to the AI.
-- `learnerGoal`: Intended learning objective.
-- `openingLine`: Initial conversation statement.
-- `partnerBehavior`: Difficulty-specific interaction behavior.
-- `successCriteria`: Four-item session checklist.
+| Field | Description |
+|---|---|
+| `category` | Selected scenario category. |
+| `level` | Selected difficulty. |
+| `language` | Selected language. |
+| `title` | Scenario title. |
+| `aiRole` | Role assigned to the AI. |
+| `learnerGoal` | Session learning objective. |
+| `openingLine` | Initial conversation statement. |
+| `partnerBehavior` | Difficulty-specific interaction behavior. |
+| `successCriteria` | Four-item session checklist. |
 
 Unexpected errors are returned as `{ error: string }`.
 
-### 3.2 `lookup_word`
+### 2.2 `lookup_word`
 
 **File:** `agent/tools/lookup_word.ts`
 
-**Purpose:** Retrieves English word definitions during an ongoing practice session.
+**Purpose:** Retrieves English word definitions during an active practice session.
 
 **Input Schema (Zod):**
 
 | Parameter | Type / Constraints |
 |---|---|
-| `word` | String, 1–60 characters |
+| `word` | String (1–60 characters). |
 
-**Processing:**
+**Execution:**
 
-1. Receives the requested word or short phrase.
+1. Receives a word or short phrase.
 2. Sends an HTTP request using JavaScript `fetch()`.
 3. Retrieves data from the Free Dictionary API.
 4. Extracts the first available meaning and definition.
 
 **API Endpoint:**
 
-`https://api.dictionaryapi.dev/api/v2/entries/en/<word>`
+```text
+https://api.dictionaryapi.dev/api/v2/entries/en/<word>
+```
 
 **Output:**
 
@@ -121,34 +118,36 @@ Unexpected errors are returned as `{ error: string }`.
 
 Returns `{ error: string }` for HTTP errors, missing definitions, 404 responses, or network failures.
 
-## 4. Feedback Coach Subagent
+---
+
+## 3. Feedback Coach Subagent
 
 **Directory:** `agent/subagents/feedback_coach/`
 
-### 4.1 Feedback Coach Agent
+### 3.1 Feedback Coach Agent
 
 **File:** `agent/subagents/feedback_coach/agent.ts`
 
-**Purpose:** Performs post-session evaluation using the learner's conversation transcript and scenario information.
+**Purpose:** Evaluates completed practice sessions using the learner's conversation transcript and scenario context.
 
 **Configuration:**
 
 | Property | Value |
 |---|---|
 | Initialization | `defineAgent()` |
-| Model | `openai/gpt-oss-120b` |
+| Model | `createResilientModel()` (`openai/gpt-oss-120b` primary, with Groq & AI Gateway fallbacks) |
 | Provider | Groq |
 | Context Window | 128,000 tokens |
 
 **Activation Conditions:**
 
-The Root Agent delegates evaluation when the learner requests:
+The Root Agent delegates evaluation when the learner requests feedback through:
 
 - `/feedback`
 - `end session`
 - `feedback`
 
-The delegation requires at least three learner turns.
+A minimum of three learner turns is required before delegation.
 
 **Input Context:**
 
@@ -157,28 +156,29 @@ The delegation requires at least three learner turns.
 - Session objectives.
 - Verbatim conversation transcript.
 
-**Feedback Output:**
+**Feedback Structure:**
 
-| Section | Purpose |
+| Section | Description |
 |---|---|
 | Result | Overall session outcome. |
-| What worked | Identifies effective communication. |
-| Fix next | Highlights improvement areas. |
-| Next drill | Recommends a focused practice exercise. |
+| What worked | Effective communication and strengths. |
+| Fix next | Areas requiring improvement. |
+| Before & After | One key learner answer rewritten into a natural version. |
+| Next drill | Recommended practice exercise. |
 
-The generated feedback is limited to 250 words.
+The generated feedback is limited to 260 words.
 
-### 4.2 Session Scoring Tool
+### 3.2 Session Scoring Tool
 
 **File:** `agent/subagents/feedback_coach/tools/score_session.ts`
 
 **Tool:** `score_session`
 
-**Purpose:** Calculates a weighted performance score and identifies the two lowest-scoring evaluation dimensions.
+Calculates a weighted performance score and identifies the two lowest-scoring evaluation dimensions.
 
-**Input Schema:**
+**Input:** Six integer scores, each ranging from 1 to 5.
 
-Accepts six integer scores, each ranging from 1 to 5.
+**Evaluation Weights:**
 
 | Dimension | Weight |
 |---|---:|
@@ -194,88 +194,86 @@ Accepts six integer scores, each ranging from 1 to 5.
 
 \[
 \text{Overall Score} =
-\text{round}\left(
+\operatorname{round}\left(
 \frac{\sum_{i=1}^{6}(S_i \times W_i)}{5}
 \times 100
 \right)
 \]
 
 Where:
-
-- \(S_i\) represents the individual dimension score.
-- \(W_i\) represents its corresponding weight.
+- \(S_i\) = Individual dimension score.
+- \(W_i\) = Corresponding weight expressed as a decimal.
 
 **Performance Classification:**
 
-| Score | Performance Band |
+| Score | Classification |
 |---|---|
 | 85–100 | Excellent |
 | 70–84 | Good |
 | 50–69 | Developing |
-| Below 50 | Needs Work |
+| Below 50 | Needs work |
 
 **Output:**
 
-- `overallPercent`: Calculated percentage.
-- `band`: Performance classification.
-- `weakestDimensions`: Two lowest-scoring dimensions.
-- `scores`: Original evaluation scores.
+| Field | Description |
+|---|---|
+| `overallPercent` | Calculated percentage. |
+| `band` | Performance classification. |
+| `weakestDimensions` | Two lowest-scoring dimensions. |
+| `scores` | Original evaluation scores. |
 
 Unexpected errors are returned as `{ error: string }`.
 
-## 5. Agent Skills
+---
 
-Skills provide specialized instructions that guide agent behavior during specific workflows.
+## 4. Agent Skills
 
-### 5.1 Conversation Practice
+Skills define specialized behavioral instructions for individual agents.
+
+### 4.1 Conversation Practice
 
 **File:** `agent/skills/conversation-practice/SKILL.md`
 
-**Scope:** Root Agent.
+**Scope:** Root Agent
 
-**Purpose:** Guides the Root Agent during interactive conversation practice.
-
-Loaded on demand through `eve__skill` when handling:
+Provides instructions for:
 
 - Difficulty-level calibration.
-- Hesitant learners.
-- Pauses and meta-questions.
-- Learner distress.
+- Handling hesitant learners.
+- Managing pauses and meta-questions.
+- Responding to learner distress.
+
+Loaded on demand through `eve__skill`.
 
 **Supporting Reference:**
 
 `agent/skills/conversation-practice/references/level-pacing.md`
 
-Defines communication guidelines for beginner, intermediate, and advanced learners, including:
+Defines communication guidelines for beginner, intermediate, and advanced learners, covering sentence length, vocabulary complexity, explanation style, and learning scaffolding.
 
-- Sentence length.
-- Vocabulary complexity.
-- Explanation style.
-- Learning scaffolding.
-
-### 5.2 Honest & Kind Feedback
+### 4.2 Honest & Kind Feedback
 
 **File:** `agent/subagents/feedback_coach/skills/honest-kind-feedback/SKILL.md`
 
-**Scope:** Feedback Coach.
+**Scope:** Feedback Coach
 
-**Purpose:** Establishes feedback guidelines and scoring calibration.
+Defines feedback and scoring guidelines:
 
-**Core Guidelines:**
-
-- Follow a consistent 1–5 scoring rubric.
+- Apply a consistent 1–5 scoring rubric.
 - Evaluate communication rather than judging the learner.
-- Pair each criticism with a practical alternative.
-- Never fabricate conversation quotes.
-- Maintain constructive and actionable feedback.
+- Pair criticism with practical alternatives.
+- Avoid fabricated conversation quotes.
+- Keep feedback constructive and actionable.
 
-## 6. Evaluation Framework
+---
+
+## 5. Evaluation Framework
 
 **Directory:** `evals/`
 
-Eve includes automated evaluations to verify agent behavior, tool execution, and session management.
+The evaluation suite verifies agent behavior, tool invocation, session management, and feedback delegation.
 
-### 6.1 Evaluation Configuration
+### 5.1 Evaluation Configuration
 
 **File:** `evals/evals.config.ts`
 
@@ -289,66 +287,89 @@ defineEvalConfig({
 | Parameter | Description |
 |---|---|
 | `timeoutMs` | Maximum execution time of 60 seconds per evaluation. |
-| `maxConcurrency` | Allows up to two evaluations to execute concurrently. |
+| `maxConcurrency` | Maximum of two concurrent evaluations. |
 
-### 6.2 Evaluation Cases
+### 5.2 Evaluation Cases
 
-| Evaluation File | Validation Objective |
+| Evaluation File | Validation |
 |---|---|
 | `session-setup.eval.ts` | Verifies scenario selection, `pick_scenario` invocation, and in-character session initialization with a one-sentence learner goal. |
-| `no-mid-correction.eval.ts` | Ensures grammar mistakes do not trigger unsolicited mid-conversation corrections or Feedback Coach delegation. |
+| `no-mid-correction.eval.ts` | Ensures grammar mistakes do not trigger unsolicited corrections or premature Feedback Coach delegation. |
 | `word-lookup.eval.ts` | Verifies `lookup_word` invocation and continuation of the existing negotiation scenario. |
-| `feedback-too-short.eval.ts` | Ensures the Feedback Coach is not invoked after only one learner turn and that Eve offers the learner an opportunity to continue. |
-| `feedback-session.eval.ts` | Verifies Feedback Coach delegation after three learner turns and checks all four required feedback sections. |
+| `feedback-too-short.eval.ts` | Ensures feedback is not delegated after one learner turn and Eve offers the learner an opportunity to continue. |
+| `feedback-session.eval.ts` | Verifies Feedback Coach delegation after three learner turns and checks all five feedback sections (including `Before & After`). |
+| `guardrail-injection.eval.ts` | Verifies prompt-injection and off-topic coding requests are refused without calling tools or leaking instructions. |
 
 **Agent Delegation Verification:**
-
-The feedback evaluation uses:
 
 ```ts
 t.calledAgent("feedback_coach")
 ```
 
-This verifies that the Feedback Coach is actually invoked rather than merely checking the generated response.
-
-## 7. Technology Stack
-
-| Technology | Usage |
-|---|---|
-| TypeScript | Application logic and agent implementation. |
-| AI SDK | Agent initialization and model integration. |
-| Groq | Language model inference. |
-| GPT-OSS-120B | Root Agent and Feedback Coach model. |
-| Zod | Input schema validation. |
-| Free Dictionary API | External vocabulary lookup. |
-| Eve SDK | Agent channels, tools, skills, and evaluations. |
-
-## 8. End-to-End Workflow
-
-The following sequence describes how the major components interact during a practice session.
-
-1. **Session Initialization:** The Root Agent uses `pick_scenario` to configure the conversation.
-2. **Conversation Execution:** Eve interacts with the learner according to the selected scenario and difficulty.
-3. **Vocabulary Assistance:** When required, the Root Agent invokes `lookup_word`.
-4. **Session Completion:** The learner completes at least three practice turns and requests feedback.
-5. **Agent Delegation:** The Root Agent passes the scenario information and conversation transcript to the Feedback Coach.
-6. **Performance Evaluation:** The Feedback Coach generates structured feedback and uses the scoring functionality where applicable.
-7. **Feedback Delivery:** Eve returns the session result, strengths, improvement areas, and next practice recommendation.
-
-## 9. Component Responsibility Summary
-
-| Component | Primary Responsibility |
-|---|---|
-| Root Agent | Conversation orchestration |
-| Eve Channel | HTTP and terminal communication |
-| `pick_scenario` | Scenario and difficulty configuration |
-| `lookup_word` | Vocabulary retrieval |
-| Feedback Coach | Post-session evaluation |
-| `score_session` | Weighted performance calculation |
-| Conversation Practice Skill | Conversation behavior instructions |
-| Honest & Kind Feedback Skill | Feedback and scoring guidelines |
-| Evaluation Suite | Automated behavior verification |
+This assertion verifies actual Feedback Coach invocation rather than relying solely on the generated response.
 
 ---
 
-**Design Principle:** Eve Tutor separates conversation management, task execution, and performance evaluation into dedicated components. This modular structure makes the system easier to understand, test, maintain, and extend.
+## 6. Technology Stack
+
+| Technology | Usage |
+|---|---|
+| TypeScript | Application and agent implementation. |
+| AI SDK | Agent initialization and model integration. |
+| Groq | Model inference provider. |
+| GPT-OSS-120B | Root Agent and Feedback Coach. |
+| Zod | Input validation. |
+| Free Dictionary API | English vocabulary lookup. |
+| Eve SDK | Agent channels, tools, skills, and evaluations. |
+
+---
+
+## 7. End-to-End Workflow
+
+```mermaid
+flowchart TD
+    A["Learner"] --> B["Root Agent"]
+    B --> C["pick_scenario"]
+    C --> D["Practice Session"]
+    D --> E{"Vocabulary Assistance?"}
+    E -->|Yes| F["lookup_word"]
+    F --> D
+    E -->|No| G["Continue Conversation"]
+    G --> H{"3+ Learner Turns and Feedback Requested?"}
+    H -->|No| D
+    H -->|Yes| I["Feedback Coach"]
+    I --> J["Session Evaluation"]
+    J --> K["score_session"]
+    K --> L["Structured Feedback"]
+    L --> A
+```
+
+**Workflow:**
+
+1. The Root Agent invokes `pick_scenario` to configure the practice session.
+2. The learner participates in the selected role-play scenario.
+3. The Root Agent invokes `lookup_word` when vocabulary assistance is required.
+4. After at least three learner turns, the learner can request feedback.
+5. The Root Agent delegates evaluation to the Feedback Coach with the session context and transcript.
+6. The Feedback Coach evaluates performance and uses the scoring tool where applicable.
+7. Eve delivers the structured feedback.
+
+---
+
+## 8. Component Reference
+
+| Component | File / Directory | Responsibility |
+|---|---|---|
+| Root Agent | `agent/agent.ts` | Conversation orchestration. |
+| Eve Channel | `agent/channels/eve.ts` | HTTP and terminal interfaces. |
+| `pick_scenario` | `agent/tools/pick_scenario.ts` | Scenario configuration. |
+| `lookup_word` | `agent/tools/lookup_word.ts` | Vocabulary retrieval. |
+| Feedback Coach | `agent/subagents/feedback_coach/agent.ts` | Session evaluation. |
+| `score_session` | `agent/subagents/feedback_coach/tools/score_session.ts` | Weighted performance scoring. |
+| Conversation Practice | `agent/skills/conversation-practice/` | Conversation behavior. |
+| Honest & Kind Feedback | `agent/subagents/feedback_coach/skills/honest-kind-feedback/` | Feedback guidelines. |
+| Evaluation Suite | `evals/` | Automated behavior verification. |
+
+---
+
+**Design Principle:** Eve Tutor separates conversation orchestration, task execution, and performance evaluation into dedicated components, keeping the system modular and maintainable.

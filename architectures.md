@@ -1,15 +1,15 @@
-# Eve Tutor — Architecture
+# Eve Tutor: Architecture
 
-This document describes the system architecture, component boundaries, runtime interactions, and key design decisions behind **Eve Tutor**.
+This document explains how **Eve Tutor** is put together: what its parts are, how they talk to each other, and why it was built this way.
 
-## 1. Architectural Overview
+## 1. Overview
 
-Eve Tutor is built on [Vercel Eve](https://eve.dev) (`v1.11.0`), a filesystem-first agent framework in which files and directories under `agent/` and `evals/` define the application's runtime components.
+Eve Tutor runs on [Vercel Eve](https://eve.dev) (`v1.11.0`). In Eve, the files and folders inside `agent/` and `evals/` decide what the app does when it runs.
 
-The architecture follows a two-agent design:
+The app uses two agents, each with one job:
 
-- **Root Agent:** Manages scenario selection and conversation practice.
-- **Feedback Coach:** Evaluates completed practice sessions and generates structured feedback.
+- **Root Agent:** picks a scenario and holds the practice conversation with the learner.
+- **Feedback Coach:** reviews a finished practice session and writes structured feedback.
 
 ```mermaid
 flowchart TD
@@ -50,74 +50,73 @@ flowchart TD
     Evals -->|"Scripted HTTP sessions"| Channel
 ```
 
-## 2. Architectural Components
+## 2. Components
 
-| Component | Location | Responsibility |
+| Component | Where it lives | What it does |
 |---|---|---|
-| Root Agent | `agent/agent.ts` | Manages conversation practice and tool execution. |
-| Instructions | `agent/instructions.md` | Defines role-play behaviour, session setup, and delegation rules. |
-| Tools | `agent/tools/` | Provides scenario selection and dictionary lookup. |
-| Conversation Skill | `agent/skills/conversation-practice/` | Defines difficulty-based pacing and learner support. |
-| Feedback Coach | `agent/subagents/feedback_coach/` | Evaluates the learner's transcript and generates structured feedback. |
-| Feedback Tool | `agent/subagents/feedback_coach/tools/` | Computes deterministic session scores. |
-| Feedback Skill | `agent/subagents/feedback_coach/skills/` | Defines scoring calibration and feedback tone. |
-| Channel | `agent/channels/eve.ts` | Exposes the agent through HTTP and terminal interfaces. |
-| Evaluations | `evals/` | Tests setup, conversation behaviour, tool usage, and agent delegation. |
+| Root Agent | `agent/agent.ts` | Runs the practice conversation and uses tools. |
+| Model Failover | `agent/lib/model.ts` | Fails over across Groq models and AI Gateway if a model or provider is unavailable. |
+| Instructions | `agent/instructions.md` | Tells the agent how to role-play, how to start a session, when to pass the session to the Feedback Coach, and enforces scope/anti-injection guardrails. |
+| Tools | `agent/tools/` | Picks a scenario and looks up word definitions. |
+| Conversation Skill | `agent/skills/conversation-practice/` | Sets the pace for each difficulty level and how to help the learner. |
+| Feedback Coach | `agent/subagents/feedback_coach/` | Reads the learner's transcript and writes structured feedback. |
+| Feedback Tool | `agent/subagents/feedback_coach/tools/` | Calculates the session score. |
+| Feedback Skill | `agent/subagents/feedback_coach/skills/` | Sets the scoring standards and the tone of the feedback. |
+| Channel | `agent/channels/eve.ts` | Lets learners reach the agent through HTTP or the terminal. |
+| Evaluations | `evals/` | Tests setup, conversation behaviour, tool use, and the hand-off between agents. |
 
 ## 3. Key Design Decisions
 
-### 3.1 Separation of Practice and Evaluation
+### 3.1 Practice and evaluation are kept separate
 
-Eve Tutor separates conversation practice from performance evaluation using two agents.
+Two agents handle two different jobs.
 
 **Root Agent**
-- Handles scenario selection and role-play.
-- Maintains the conversational context.
-- Avoids interrupting practice with grammar corrections.
-- Delegates completed sessions to the feedback specialist.
+- Picks the scenario and plays the role.
+- Keeps track of the conversation.
+- Does not interrupt to correct grammar.
+- Hands the finished session to the Feedback Coach.
 
 **Feedback Coach**
-- Operates as an independent subagent.
-- Receives scenario metadata and the verbatim learner transcript.
-- Uses a dedicated instruction set, skill, and scoring tool.
-- Produces structured, evidence-based feedback.
+- Works as its own subagent.
+- Receives the scenario details and the learner's exact words.
+- Has its own instructions, skill, and scoring tool.
+- Writes feedback that is structured and backed by evidence.
 
-Since the subagent does not inherit the root agent's message history, the root agent explicitly passes the relevant session information during delegation.
+The Feedback Coach cannot see the Root Agent's message history. So when the Root Agent hands over a session, it must pass along the information the Coach needs.
 
-### 3.2 Agent-Scoped Skills
+### 3.2 Each skill belongs to one agent
 
-Skills are scoped to the agent that declares them and loaded on demand.
+Skills are loaded only when needed, and each skill belongs to the agent that declares it.
 
-| Skill | Assigned Agent | Purpose |
+| Skill | Belongs to | Purpose |
 |---|---|---|
-| `conversation-practice` | Root Agent | Conversation pacing, difficulty adaptation, and learner support. |
-| `honest-kind-feedback` | Feedback Coach | Scoring calibration and constructive feedback guidelines. |
+| `conversation-practice` | Root Agent | Pacing, adjusting to difficulty, and helping the learner. |
+| `honest-kind-feedback` | Feedback Coach | Scoring standards and guidelines for constructive feedback. |
 
-This keeps agent responsibilities isolated and avoids loading unrelated instructions into every interaction.
+This keeps each agent focused and avoids loading unrelated instructions into every conversation.
 
-### 3.3 Direct Groq Provider Integration
+### 3.3 Direct connection to Groq with automatic failover
 
-Both agents use:
+Both agents use `createResilientModel()` from `agent/lib/model.ts`, which tries:
 
 ```typescript
-groq("openai/gpt-oss-120b")
+groq("openai/gpt-oss-120b") // primary, then groq("qwen/qwen3.8-27b"), groq("openai/gpt-oss-20b"), and AI Gateway if configured
 ```
 
-The provider is configured through `@ai-sdk/groq`, with `GROQ_API_KEY` supplied through environment variables.
+Groq is connected through `@ai-sdk/groq`. The API key is provided in the `GROQ_API_KEY` environment variable.
 
-The agents explicitly declare:
+Both agents also declare this setting:
 
 ```typescript
 modelContextWindowTokens: 128_000
 ```
 
-This provides Eve with the context-window information required for its compaction configuration without relying on AI Gateway model metadata.
+Eve needs the context window size to manage long conversations (compaction). Declaring it here means Eve does not have to get it from AI Gateway model information.
 
-### 3.4 Deterministic Session Scoring
+### 3.4 The score is calculated by code
 
-Session scoring is implemented in `score_session.ts` rather than delegated entirely to the language model.
-
-The Feedback Coach produces six integer scores on a scale of 1–5. The scoring tool applies predefined weights to calculate the overall percentage, performance band, and weakest dimensions.
+The Feedback Coach rates the learner from 1 to 5 on six dimensions. The `score_session.ts` tool then applies fixed weights to produce the overall percentage, the performance band, and the weakest dimensions.
 
 | Dimension | Weight |
 |---|---:|
@@ -129,13 +128,11 @@ The Feedback Coach produces six integer scores on a scale of 1–5. The scoring 
 | Engagement | 10% |
 | **Total** | **100%** |
 
-This separates qualitative assessment from deterministic score calculation.
+This way, the model judges quality and the code does the maths.
 
-### 3.5 Gateway-Free Evaluation
+### 3.5 Tests that don't need an AI Gateway judge model
 
-The project uses deterministic evaluation assertions instead of `t.judge()`.
-
-The evaluation suite uses assertions such as:
+The project uses fixed checks instead of `t.judge()`:
 
 - `t.succeeded()`
 - `t.calledTool()`
@@ -143,11 +140,11 @@ The evaluation suite uses assertions such as:
 - `messageIncludes()`
 - `t.check()`
 
-This allows the evaluation suite to run without a separate AI Gateway judge-model configuration, using the project's Groq provider setup.
+Because of this, the tests run on the project's Groq setup and need no separate AI Gateway judge model.
 
-## 4. Runtime Dependencies
+## 4. Dependencies
 
-The project uses the following core packages:
+### Packages
 
 | Package | Purpose |
 |---|---|
@@ -157,24 +154,24 @@ The project uses the following core packages:
 | `zod` (`4.6.7`) | Input validation and schemas |
 | `@vercel/connect` (`2.9.2`) | Authentication and connection utilities |
 
-### External Services
+### External services
 
-| Service | Endpoint | Usage |
+| Service | Endpoint | Used for |
 |---|---|---|
-| Groq API | `https://api.groq.com/openai/v1/chat/completions` | LLM inference for the root agent and feedback coach. |
-| Free Dictionary API | `https://api.dictionaryapi.dev/api/v2/entries/en/<word>` | English word definitions through `lookup_word`. |
+| Groq API | `https://api.groq.com/openai/v1/chat/completions` | Runs the language model for the Root Agent and the Feedback Coach. |
+| Free Dictionary API | `https://api.dictionaryapi.dev/api/v2/entries/en/<word>` | Gives English word definitions through `lookup_word`. |
 
-The dictionary API is called only when a learner requests a word definition.
+The dictionary API is called only when a learner asks for a word definition.
 
-## 5. Architectural Summary
+## 5. Summary
 
-Eve Tutor uses a modular, filesystem-first architecture with clearly separated responsibilities:
+Eve Tutor splits its work into clear parts:
 
-- The **Root Agent** manages interactive conversation practice.
-- The **Feedback Coach** handles post-session evaluation.
-- **Tools** perform structured operations and deterministic calculations.
-- **Skills** provide agent-specific behavioural guidance.
-- **Channels** expose the system through supported interfaces.
-- **Evaluations** verify important runtime behaviours.
+- The **Root Agent** runs the practice conversation.
+- The **Feedback Coach** reviews the session afterwards.
+- **Tools** do specific tasks and calculations.
+- **Skills** give each agent its own guidance.
+- The **Channel** connects the learner to the agent.
+- **Evaluations** check that the important behaviour works.
 
-This separation keeps conversation management, assessment logic, and runtime integration independently maintainable.
+Because each part has one job, you can change conversation, scoring, or runtime setup without breaking the others.
