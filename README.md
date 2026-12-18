@@ -66,22 +66,6 @@ npm exec -- eve eval
 - **Agent (gently bridges the code-switching, stays in character):** *(Auf Deutsch: "Die Rechnung, bitte.")* *"Gerne! Ein Kaffee. Möchten Sie auch etwas essen?"*
 - **Learner:** `/feedback`. He receives honest, kind feedback suited to A1 level, plus a short speaking drill.
 
-### Example 3: Salary negotiation (English, advanced)
-
-- **Learner:** `negotiation, advanced, English. Topic: negotiating a 15% higher base salary after a job offer.`
-- **Agent:** Calls `pick_scenario`, states the goal, and opens with realistic pressure: *"We're happy to offer you the position at the terms we discussed. How do you feel about it?"*
-- **Learner:** *"I'm excited about the role, but based on my 3 years of support experience, I was hoping for 15% higher."*
-- **Agent (pushes back respectfully):** *"We have a tight band for this level—what makes 15% the right number compared to our current offer?"*
-- **Learner:** Gives 2 more turns justifying impact, then types `end session`. `feedback_coach` scores persuasiveness and gives a **Before & After** for a firmer counter-offer.
-
-### Example 4: Hotel check-in problem and word lookup (English, intermediate)
-
-- **Learner:** `travel, intermediate, English`
-- **Agent:** Calls `pick_scenario` and opens: *"Good evening, welcome. Do you have a reservation with us?"*
-- **Learner:** *"Yes, under Sharma, but wait—what does 'complimentary' mean?"*
-- **Agent:** Calls `lookup_word` (English only), answers in one line (*"'Complimentary' means given free of charge, like a complimentary breakfast."*), and returns to the scene: *"I see your booking here, Mr. Sharma—it looks like we only have a twin room left instead of a king. How would you like to proceed?"*
-- **Learner:** Completes 3+ practice turns, then types `/feedback` for targeted feedback and a next drill.
-
 ## Production capabilities
 
 - **Real-time streaming:** eve streams each turn over SSE through `GET /eve/v1/session/:id/stream` (`text.delta`, `tool.started`, `turn.ended`).
