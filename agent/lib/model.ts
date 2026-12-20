@@ -1,30 +1,28 @@
 import { groq } from "@ai-sdk/groq";
-import { APICallError, gateway, wrapLanguageModel } from "ai";
+import { APICallError, wrapLanguageModel } from "ai";
 import type { EveLanguageModel } from "eve/models";
 
 type ModelInstance = ReturnType<typeof groq>;
 
+/**
+ * Pure Groq model-gateway fallback order (all verified live via `/openai/v1/models`).
+ * `qwen/qwen3.8-27b` is not yet listed in `@ai-sdk/groq`'s static type union,
+ * but is accepted by Groq's API and serves as the mid-tier fallback.
+ */
+const GROQ_MODEL_CHAIN = [
+  "openai/gpt-oss-120b",
+  "qwen/qwen3.8-27b",
+  "openai/gpt-oss-20b",
+] as const;
+
+/**
+ * Headroom for reasoning models that consume output tokens before emitting text/tool calls,
+ * while staying safely below Groq's 16,384 cap for `qwen/qwen3.8-27b`.
+ */
+const MAX_OUTPUT_TOKENS = 8192;
+
 function buildFallbackChain(): ModelInstance[] {
-  const chain: ModelInstance[] = [];
-
-  if (process.env.GROQ_API_KEY) {
-    chain.push(
-      groq("openai/gpt-oss-120b") as ModelInstance,
-      groq("qwen/qwen3.8-27b") as ModelInstance,
-      groq("openai/gpt-oss-20b") as ModelInstance,
-    );
-  }
-
-  if (process.env.AI_GATEWAY_API_KEY) {
-    chain.push(gateway("openai/gpt-6-luna-fast") as ModelInstance);
-  }
-
-  // Default to Groq primary so startup surfaces a clear missing-key error if nothing is set.
-  if (chain.length === 0) {
-    chain.push(groq("openai/gpt-oss-120b") as ModelInstance);
-  }
-
-  return chain;
+  return GROQ_MODEL_CHAIN.map((modelId) => groq(modelId));
 }
 
 function isAbortError(error: unknown): boolean {
@@ -51,7 +49,7 @@ function isNonRetryableClientError(status?: number): boolean {
 function isRetryableFailure(error: unknown): boolean {
   if (APICallError.isInstance(error) && error.isRetryable) return true;
   const status = getStatusCode(error);
-  if (status === undefined) return true; // Network / fetch failures
+  if (status === undefined) return true; // Network or fetch failures.
   return status === 404 || status === 408 || status === 429 || status >= 500;
 }
 
@@ -63,17 +61,22 @@ async function tryModels<T>(
 ): Promise<T> {
   const blockedProviders = new Set<string>();
 
+  const shouldFailFast = (error: unknown, provider: string): boolean => {
+    if (isAbortError(error)) return true;
+    const status = getStatusCode(error);
+    if (isNonRetryableClientError(status)) return true;
+    if (isAuthError(status)) {
+      // Avoid duplicate calls to other models on the same provider with an invalid key.
+      blockedProviders.add(provider);
+      return false;
+    }
+    return !isRetryableFailure(error);
+  };
+
   try {
     return await runPrimary();
   } catch (error) {
-    if (isAbortError(error)) throw error;
-    const status = getStatusCode(error);
-    if (isNonRetryableClientError(status)) throw error;
-    if (isAuthError(status)) {
-      blockedProviders.add(primary.provider);
-    } else if (!isRetryableFailure(error)) {
-      throw error;
-    }
+    if (shouldFailFast(error, primary.provider)) throw error;
 
     let lastError: unknown = error;
     for (const candidate of fallbacks) {
@@ -81,16 +84,10 @@ async function tryModels<T>(
       try {
         return await runFallback(candidate);
       } catch (err) {
-        if (isAbortError(err)) throw err;
-        const code = getStatusCode(err);
-        if (isNonRetryableClientError(code)) throw err;
-        if (isAuthError(code)) {
-          blockedProviders.add(candidate.provider);
-          // Preserve the earlier retryable error instead of masking it with an unconfigured fallback auth error.
-          continue;
+        if (shouldFailFast(err, candidate.provider)) throw err;
+        if (!isAuthError(getStatusCode(err))) {
+          lastError = err;
         }
-        lastError = err;
-        if (!isRetryableFailure(err)) throw err;
       }
     }
     throw lastError;
@@ -98,19 +95,19 @@ async function tryModels<T>(
 }
 
 /**
- * Returns a model that tries Groq primary -> Groq backups -> Vercel AI Gateway
- * in order on retryable failures (429, 5xx, 404, network errors), while failing
- * fast on non-retryable client errors (400/413/422) and skipping duplicate
- * same-provider calls after auth failures (401/403).
+ * Creates a resilient Groq-only language model gateway that automatically fails over
+ * across `openai/gpt-oss-120b` -> `qwen/qwen3.8-27b` -> `openai/gpt-oss-20b` on
+ * retryable failures (`404`, `408`, `429`, `5xx`, network errors).
+ *
+ * Fails fast on non-retryable client errors (`400`, `413`, `422`) and `AbortError`,
+ * and skips duplicate same-provider calls after auth failures (`401`, `403`).
  *
  * Streaming limitation: failover only covers initial stream creation (`wrapStream`).
- * Once `doStream` resolves and begins emitting chunks to the client, mid-stream
- * errors cannot safely fall back to another model without duplicating or
- * corrupting partial output.
+ * Once `doStream` resolves and emits chunks, mid-stream errors cannot safely fall back
+ * to another model without duplicating or corrupting partial output.
  */
 export function createResilientModel(): EveLanguageModel {
-  const chain = buildFallbackChain();
-  const [primary, ...fallbacks] = chain;
+  const [primary, ...fallbacks] = buildFallbackChain();
 
   return wrapLanguageModel({
     model: primary!,
@@ -118,22 +115,15 @@ export function createResilientModel(): EveLanguageModel {
       specificationVersion: "v4",
       transformParams: async ({ params }) => ({
         ...params,
-        maxOutputTokens: Math.min(params.maxOutputTokens ?? 2048, 2048),
+        maxOutputTokens: Math.min(
+          params.maxOutputTokens ?? MAX_OUTPUT_TOKENS,
+          MAX_OUTPUT_TOKENS,
+        ),
       }),
       wrapGenerate: ({ doGenerate, params }) =>
-        tryModels(
-          primary!,
-          fallbacks,
-          doGenerate,
-          (m) => m.doGenerate(params),
-        ),
+        tryModels(primary!, fallbacks, doGenerate, (m) => m.doGenerate(params)),
       wrapStream: ({ doStream, params }) =>
-        tryModels(
-          primary!,
-          fallbacks,
-          doStream,
-          (m) => m.doStream(params),
-        ),
+        tryModels(primary!, fallbacks, doStream, (m) => m.doStream(params)),
     },
   });
 }

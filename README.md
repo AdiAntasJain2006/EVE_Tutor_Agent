@@ -36,8 +36,9 @@ npm install
 # 3. Start the interactive terminal UI
 npm exec -- eve dev
 
-# 4. Run the TypeScript typecheck and the automated evals
+# 4. Run typecheck, unit tests, and automated evals
 npm run typecheck
+npm test
 npm exec -- eve eval
 ```
 
@@ -70,8 +71,7 @@ npm exec -- eve eval
 
 - **Real-time streaming:** eve streams each turn over SSE through `GET /eve/v1/session/:id/stream` (`text.delta`, `tool.started`, `turn.ended`).
 - **Durable sessions:** sessions run on durable workflows keyed by `sessionId`, so they survive process restarts.
-- **Model failover and gateway fallback (`agent/lib/model.ts`):** `createResilientModel()` switches automatically if the active model or provider goes down. It tries these in order:
+- **Model failover (`agent/lib/model.ts`):** `createResilientModel()` is a pure Groq resilient gateway (`maxOutputTokens: 8192`) that fails over automatically on retryable errors (`404`, `408`, `429`, `5xx`, network failures) while failing fast on non-retryable client/auth errors. It tries these models in order:
   1. `groq("openai/gpt-oss-120b")`
   2. `groq("qwen/qwen3.8-27b")`
   3. `groq("openai/gpt-oss-20b")`
-  4. Vercel AI Gateway, using `gateway("openai/gpt-6-luna-fast")` when `AI_GATEWAY_API_KEY` is set

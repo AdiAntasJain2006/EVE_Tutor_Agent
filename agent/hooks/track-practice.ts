@@ -2,8 +2,17 @@ import { calls, deliveries, reply, type UserPart } from "eve/events";
 import { defineHook } from "eve/hooks";
 import { INITIAL_PRACTICE_STATE, practiceState } from "../lib/practice-state.js";
 
-const CONTROL_TURN_RE =
-  /^(pause|resume|continue|end\s+session|\/?feedback)\b/i;
+/**
+ * Matches control, pause/resume, and feedback/end-session requests—both bare commands
+ * and moderately phrased sentences (e.g. "can I get feedback?", "please end the session")—
+ * while avoiding normal practice sentences that merely mention the word "feedback".
+ */
+export const CONTROL_TURN_RE =
+  /^(pause|resume|continue|\/?feedback)\b|\b(end\s+(the\s+|this\s+)?session|\/feedback|(can|could)\s+i\s+(have|get)\s+(some\s+|my\s+)?feedback|(give|show)\s+me\s+(some\s+|my\s+)?feedback|(i\s+)?(want|need|would\s+like)\s+(some\s+|my\s+)?feedback|ready\s+for\s+(my\s+)?feedback)\b/i;
+
+export function isControlTurn(text: string): boolean {
+  return CONTROL_TURN_RE.test(text.trim());
+}
 
 function extractUserText(parts: readonly UserPart[] | undefined): string {
   if (!parts) return "";
@@ -52,7 +61,7 @@ export default defineHook({
 
       // Exclude setup phase, feedback requests, and control/meta turns.
       if (state.phase !== "practice") return;
-      if (CONTROL_TURN_RE.test(learnerText)) return;
+      if (isControlTurn(learnerText)) return;
 
       // Exclude turns that invoked setup, vocabulary-help, or feedback tools.
       const turnCalls = calls(ctx.view, { turnId });

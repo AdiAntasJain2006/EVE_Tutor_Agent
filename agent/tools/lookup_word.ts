@@ -9,6 +9,7 @@ type DictEntry = {
 };
 
 const VALID_WORD = /^[a-zA-Z][a-zA-Z\s'-]{0,58}[a-zA-Z]?$/;
+const FETCH_TIMEOUT_MS = 5000;
 
 export default defineTool({
   description:
@@ -18,6 +19,7 @@ export default defineTool({
     language: z.string().min(1).max(40).default("English"),
   }),
   async execute({ word, language }) {
+    const cleaned = word.trim();
     try {
       const normalizedLang = language.trim().toLowerCase();
       if (normalizedLang !== "english" && normalizedLang !== "en") {
@@ -29,13 +31,14 @@ export default defineTool({
         };
       }
 
-      const cleaned = word.trim();
       if (!VALID_WORD.test(cleaned)) {
         return { error: "Please provide a valid English word or short phrase." };
       }
 
       const url = `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(cleaned)}`;
-      const res = await fetch(url);
+      const res = await fetch(url, {
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      });
       if (res.status === 404) return { error: `No entry found for "${cleaned}"` };
       if (!res.ok) return { error: `Dictionary service error (${res.status})` };
 
@@ -51,6 +54,9 @@ export default defineTool({
         example: def.example ?? null,
       };
     } catch (e) {
+      if (e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError")) {
+        return { error: `Dictionary lookup timed out for "${cleaned}".` };
+      }
       return { error: e instanceof Error ? e.message : String(e) };
     }
   },
